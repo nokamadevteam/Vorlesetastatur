@@ -1,4 +1,4 @@
-const CACHE_NAME = 'vorlese-tastatur-v1';
+const CACHE_NAME = 'vorlese-tastatur-v2';
 const APP_FILES = [
   './',
   './index.html',
@@ -8,26 +8,32 @@ const APP_FILES = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.addAll(APP_FILES)));
+  event.waitUntil(caches.open(CACHE_NAME).then(cache =>
+    cache.addAll(APP_FILES.map(url => new Request(url, { cache: 'reload' })))));
   self.skipWaiting();
 });
 
 self.addEventListener('activate', event => {
-  event.waitUntil(
-    caches.keys().then(keys => Promise.all(
-      keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key))
-    ))
-  );
+  event.waitUntil(caches.keys().then(keys => Promise.all(
+    keys.filter(key => key.startsWith('vorlese-tastatur-') && key !== CACHE_NAME)
+      .map(key => caches.delete(key))
+  )));
   self.clients.claim();
 });
 
+// Erst online nachsehen (neue Version), ohne Internet aus dem Zwischenspeicher.
+// Anfragen an andere Server (Übersetzung) werden nicht angefasst.
 self.addEventListener('fetch', event => {
-  if (event.request.method !== 'GET') return;
+  const request = event.request;
+  if (request.method !== 'GET' || new URL(request.url).origin !== self.location.origin) return;
   event.respondWith(
-    caches.match(event.request).then(cached => cached || fetch(event.request).then(response => {
-      const copy = response.clone();
-      caches.open(CACHE_NAME).then(cache => cache.put(event.request, copy));
+    fetch(request, { cache: 'no-cache' }).then(response => {
+      if (response.ok) {
+        const copy = response.clone();
+        event.waitUntil(caches.open(CACHE_NAME).then(cache => cache.put(request, copy)));
+      }
       return response;
-    }).catch(() => caches.match('./index.html')))
+    }).catch(() => caches.match(request).then(cached =>
+      cached || (request.mode === 'navigate' ? caches.match('./index.html') : Response.error())))
   );
 });
